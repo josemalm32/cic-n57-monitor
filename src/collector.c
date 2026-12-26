@@ -60,16 +60,26 @@ static int identify(N57Session *s,const N57Profile *p,int automatic,N57Response 
  cfw_log("identify ECU=%02X rc=%d nrc=%02X %s bytes=%u",p->target,rc,r->nrc,rc?"-":(*kwp?"KWP":"UDS"),r->size);
  return rc;
 }
-/* Goes on where the queue was full. Every value, status and result is sent again and again. */
+/* Send freshly updated signals right away, then keep sweeping every slot for recovery after backpressure. */
 static void publish(const N57Model *m,const char *status,
-                    const char *identity,unsigned *cursor)
+                    const char *identity,unsigned *cursor,N57Mask *dirty)
 {
- unsigned burst;
+ unsigned burst,slot;
+ const N57Sample *rpm=&m->sample[N57_RPM],*torque=&m->sample[N57_TORQUE];
+ int pair=rpm->quality==N57_VALID && torque->quality==N57_VALID &&
+          rpm->stamp==torque->stamp && rpm->source==torque->source;
+ for(slot=0;*dirty && slot<N57_BOOST;slot++){
+  char b[N57_WIRE_MAX];N57Mask clear=N57_BIT(slot);
+  if(!(*dirty & clear))continue;
+  if(pair && (slot==N57_RPM || slot==N57_TORQUE)){
+   snprintf(b,sizeof b,"N57/1 P %.9g %.9g %lu %u",rpm->value,torque->value,(unsigned long)rpm->stamp,rpm->source);
+   clear=N57_BIT(N57_RPM)|N57_BIT(N57_TORQUE);
+  }else n57_wire_sample(b,sizeof b,slot,&m->sample[slot]);
+  if(n57_link_send(N57_TO_VIEW,b))return;
+  *dirty&=~clear;
+ }
  for(burst=0;burst<8;burst++){
-  char b[N57_WIRE_MAX];unsigned slot=*cursor;
-  const N57Sample *rpm=&m->sample[N57_RPM],*torque=&m->sample[N57_TORQUE];
-  int pair=rpm->quality==N57_VALID && torque->quality==N57_VALID &&
-           rpm->stamp==torque->stamp && rpm->source==torque->source;
+  char b[N57_WIRE_MAX];slot=*cursor;
   if(slot==N57_TORQUE && pair){*cursor=(*cursor+1u)%(N57_BOOST+3u);continue;}
   if(slot==N57_RPM && pair)snprintf(b,sizeof b,"N57/1 P %.9g %.9g %lu %u",rpm->value,torque->value,(unsigned long)rpm->stamp,rpm->source);
   else if(slot<N57_BOOST)n57_wire_sample(b,sizeof b,slot,&m->sample[slot]);
@@ -96,7 +106,7 @@ void n57_collect(void *unused)
  unsigned block_ok=0,block_mute=0; /* F303 worked once; F303 left without answer */
  /* length: data bytes of each job's own reply, known after its first read. */
  unsigned char length[N57_PROFILE_READS];N57Group group;unsigned group_limit=N57_GROUP_JOBS,group_failures=0;
- N57Mask need=~(N57Mask)0;unsigned page=0,ready=0,valid_profile,next=0,cursor=0,failures=0,retry_ms=0;
+ N57Mask need=~(N57Mask)0,dirty=0;unsigned page=0,ready=0,valid_profile,next=0,cursor=0,failures=0,retry_ms=0;
  int automatic,loaded;
  (void)unused;
  n57_init(&m,0);m.available=0;memset(&log,0,sizeof log);memset(due,0,sizeof due);memset(refused,0,sizeof refused);
@@ -128,7 +138,7 @@ void n57_collect(void *unused)
     if(bank!=m.secondary){
      unsigned kwp=profile.version==3;retry_ms=0;
      n57_session_close(&diag);
-     m.secondary=bank;m.available=0;ready=0;valid_profile=1;automatic=1;
+     m.secondary=bank;m.available=0;ready=0;valid_profile=1;automatic=1;dirty=0;
      next=failures=cursor=0;last_id=now-5000u;
      memset(m.sample,0,sizeof m.sample);memset(due,0,sizeof due);
      known_size=0;
@@ -175,7 +185,7 @@ void n57_collect(void *unused)
      if(!same){
       memset(refused,0,sizeof refused);memset(switched,0,sizeof switched);silent=0;
       memset(fault,0,sizeof fault);block_ok=block_mute=0;memset(m.sample,0,sizeof m.sample);
-      memset(length,0,sizeof length);memset(&group,0,sizeof group);group_limit=N57_GROUP_JOBS;group_failures=0;
+      memset(length,0,sizeof length);memset(&group,0,sizeof group);group_limit=N57_GROUP_JOBS;group_failures=0;dirty=0;
       known_size=response.size<=sizeof known?response.size:0u;memcpy(known,response.bytes,known_size);
      }
      if(!engine)snprintf(identity,sizeof identity,"ECU / %.63s",profile.name);
@@ -203,12 +213,14 @@ void n57_collect(void *unused)
      double values[N57_PROFILE_READS];unsigned char valid[N57_PROFILE_READS];int r;unsigned fresh=!group.defined;uint32_t stamp;
      memset(&response,0,sizeof response);
      r=n57_group_read(&diag,&profile,&group,values,valid,&response);stamp=cfw_time_ms();
-     for(i=0;i<group.count;i++)due[group.job[i]]=stamp;
+     for(i=0;i<group.count;i++)due[group.job[i]]=now;
      next=(at+1u)%profile.job_count;worked=1;
      if(!r){
       failures=group_failures=0;
-      for(i=0;i<profile.count;i++)if(valid[i] && (readable>>profile.reads[i].signal&1u))
-       n57_sample(&m,profile.reads[i].signal,values[i],stamp,N57_DIAG);
+      for(i=0;i<profile.count;i++)if(valid[i] && (readable>>profile.reads[i].signal&1u)){
+       unsigned sig=profile.reads[i].signal;
+       if(!n57_sample(&m,sig,values[i],stamp,N57_DIAG) && sig<N57_BOOST)dirty|=N57_BIT(sig);
+      }
       break;
      }
      {char operation[40];snprintf(operation,sizeof operation,"group of %u values",group.count);diag_result(operation,r,&response);}
@@ -231,9 +243,13 @@ void n57_collect(void *unused)
      if(diag.opened && (!r || r<0) && response.size>profile.jobs[at].read.prefix_size && response.size<=3u+255u &&
         !memcmp(response.bytes,profile.jobs[at].read.prefix,profile.jobs[at].read.prefix_size))
       length[at]=(unsigned char)(response.size-profile.jobs[at].read.prefix_size);
-     due[at]=cfw_time_ms();next=(at+1u)%profile.job_count;
-     for(i=0;i<profile.count;i++)if(profile.reads[i].job==at && !r && (readable>>profile.reads[i].signal&1u))
-      n57_sample(&m,profile.reads[i].signal,values[i],due[at],N57_DIAG);
+     {uint32_t stamp=cfw_time_ms();
+      due[at]=now;next=(at+1u)%profile.job_count;
+      for(i=0;i<profile.count;i++)if(profile.reads[i].job==at && !r && (readable>>profile.reads[i].signal&1u)){
+       unsigned sig=profile.reads[i].signal;
+       if(!n57_sample(&m,sig,values[i],stamp,N57_DIAG) && sig<N57_BOOST)dirty|=N57_BIT(sig);
+      }
+     }
      if(r)note_fault(&fault[at],&log,&profile.jobs[at],r,&response);
      else {
       /* This ECU gives the value outside F303 only: a group would fail too. */
@@ -276,7 +292,7 @@ void n57_collect(void *unused)
    }
   }
   if(strcmp(shown,status)){strcpy(shown,status);cfw_log("status: %s",status);}
-  now=cfw_time_ms();n57_tick(&m,now);publish(&m,status,identity,&cursor);
+  now=cfw_time_ms();n57_tick(&m,now);publish(&m,status,identity,&cursor,&dirty);
   if(m.logging && (uint32_t)(now-last_log)>=1000u){
    if(n57_log_write(&log,&m,now)){m.logging=0;m.log_error=1;strcpy(status,"Registro detenido: almacenamiento no disponible");}
    last_log=now;

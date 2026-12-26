@@ -260,7 +260,7 @@ static void build_page(N57Ui *u,const N57Model *m)
  memset(u->value_fonts,0,sizeof u->value_fonts);memset(u->bars,0,sizeof u->bars);
  memset(u->seg,0,sizeof u->seg);u->seg_count=u->seg_lit=0;
  u->user=NULL;memset(u->widget,0,sizeof u->widget);
- memset(u->series,0,sizeof u->series);u->chart=NULL;u->fps=NULL;u->detail=NULL;u->page=m->page;u->detail_id=m->detail;
+ memset(u->series,0,sizeof u->series);u->chart=NULL;u->fps=NULL;u->detail=u->detail_peak=u->detail_source=NULL;u->page=m->page;u->detail_id=m->detail;
  /* No header: the whole screen above the tabs is data. The identity is in Settings. */
  for(i=0;i<count;i++)tabs+=n57_visible(m,order[i]);
  for(i=0;i<count;i++)if(n57_visible(m,order[i])){
@@ -350,9 +350,9 @@ static void build_page(N57Ui *u,const N57Model *m)
   if(m->peak_valid[m->selected])snprintf(meta,sizeof meta,"Maximo de sesion: %.2f %s",m->peaks[m->selected]*
    (m->selected==N57_POWER && m->units_cv?1.3596216173:1.0),n57_display_unit(m,m->selected));
   else strcpy(meta,"Sin maximo registrado");
-  label(p,meta,20,144,w-88,&lv_font_montserrat_20,MUTED);
+  u->detail_peak=label(p,meta,20,144,w-88,&lv_font_montserrat_20,MUTED);
   snprintf(meta,sizeof meta,"Origen: %s  /  favorito %u de 3",SOURCE_LABEL(m,m->sample[m->selected].source==N57_CIC?"CIC":"Diagnosis"),m->favorite_slot+1);
-  label(p,meta,20,182,w-88,&lv_font_montserrat_14,MUTED);
+  u->detail_source=label(p,meta,20,182,w-88,&lv_font_montserrat_14,MUTED);
   label(p,"Arriba/abajo: indicador   Der: asignar favorito   Izq: cambiar hueco",20,bottom-top-67,w-88,&lv_font_montserrat_14,MUTED);
  }
 }
@@ -383,10 +383,6 @@ static unsigned long build_key(const N57Model *m)
  h=mix(h,m->favorites,sizeof m->favorites);h=mix(h,&m->favorite_slot,sizeof m->favorite_slot);
  h=mix(h,&m->units_cv,sizeof m->units_cv);h=mix(h,&m->layout,sizeof m->layout);h=mix(h,&m->logging,sizeof m->logging);
  h=mix(h,m->limits,sizeof m->limits);h=mix(h,m->identity,strlen(m->identity));
- if(m->detail && m->selected<N57_SIGNALS){
-  h=mix(h,&m->peak_valid[m->selected],sizeof(unsigned));h=mix(h,&m->peaks[m->selected],sizeof(double));
-  h=mix(h,&m->sample[m->selected].source,sizeof(unsigned));
- }
  return h;
 }
 int n57_ui_init(N57Ui *u,int w,int h)
@@ -430,6 +426,15 @@ void n57_ui_update(N57Ui *u,const N57Model *m,uint32_t now)
    set_color(u->values[i],i==N57_POWER?HOT:TEXT);
   }else {strcpy(b,"--");set_color(u->values[i],MUTED);}
   put_value(u->values[i],u->value_fonts[i],b);
+ }
+ if(u->detail_peak && m->selected<N57_SIGNALS){
+  char meta[128];
+  if(m->peak_valid[m->selected])snprintf(meta,sizeof meta,"Maximo de sesion: %.2f %s",m->peaks[m->selected]*
+   (m->selected==N57_POWER && m->units_cv?1.3596216173:1.0),n57_display_unit(m,m->selected));
+  else strcpy(meta,"Sin maximo registrado");
+  set_text(u->detail_peak,meta);
+  snprintf(meta,sizeof meta,"Origen: %s  /  favorito %u de 3",SOURCE_LABEL(m,m->sample[m->selected].source==N57_CIC?"CIC":"Diagnosis"),m->favorite_slot+1);
+  set_text(u->detail_source,meta);
  }
  user_trace(u,m,now);
  if(u->user)user_update(u,m,now);
