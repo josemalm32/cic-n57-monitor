@@ -5,6 +5,7 @@
 #define SETTINGS "settings.ini"
 #define INDEX "logs.txt"
 #define HEADER "time_ms,signal,value,unit,source,quality\n"
+#define FLUSH_MS 10000u
 
 int n57_settings_load(N57Model *m)
 {
@@ -141,7 +142,12 @@ int n57_log_write(N57Log *l,const N57Model *m,uint32_t now)
   n=snprintf(row,sizeof row,"%lu,speed,%.5g,km/h,2,1\n",(unsigned long)now,m->place.speed);
   if(n<0 || (size_t)n>=sizeof row || add(l,row,n))return fail(l);
  }
- return flush(l)?fail(l):0;
+ if(!l->flushed){l->flushed=1;l->last_flush=now;return 0;}
+ if((uint32_t)(now-l->last_flush)>=FLUSH_MS){
+  if(flush(l))return fail(l);
+  l->last_flush=now;
+ }
+ return 0;
 }
 int n57_log_error(N57Log *l,uint32_t now,const char *result,const char *request)
 {
@@ -150,6 +156,11 @@ int n57_log_error(N57Log *l,uint32_t now,const char *result,const char *request)
  n=snprintf(row,sizeof row,"%lu,error,%s,%s,0,0\n",(unsigned long)now,result,request);
  if(n<0 || (size_t)n>=sizeof row)return -1;
  return add(l,row,n)?fail(l):0;
+}
+int n57_log_flush(N57Log *l)
+{
+ if(!l->open || l->failed)return -1;
+ return flush(l)?fail(l):0;
 }
 void n57_log_close(N57Log *l)
 {

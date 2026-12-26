@@ -7,6 +7,7 @@ typedef struct {
  int open,failed;
  unsigned first,index,bytes,older,limit,total; /* older: bytes of the files before index */
  unsigned used;char text[8192];                /* rows not written yet */
+ int flushed;uint32_t last_flush;              /* batching timer for disk flush (ms) */
 } N57Log;
 int n57_settings_load(N57Model *m);
 int n57_settings_save(const N57Model *m);
@@ -19,6 +20,7 @@ int n57_log_open(N57Log *log,unsigned file_limit,unsigned total_limit);
 int n57_log_write(N57Log *log,const N57Model *m,uint32_t now);
 /* One "time,error,<result>,<request>,0,0" row: why the ECU did not give a value. Written with the next values. */
 int n57_log_error(N57Log *log,uint32_t now,const char *result,const char *request);
+int n57_log_flush(N57Log *log);
 void n57_log_close(N57Log *log);
 int n57_log_export(void); /* every log to the USB drive */
 #endif

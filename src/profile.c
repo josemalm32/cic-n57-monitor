@@ -181,7 +181,10 @@ int n57_decode(const N57Read *r,const unsigned char *bytes,unsigned size,double 
  for(i=0;i<r->width;i++)raw=(raw<<8)|bytes[r->offset+(r->little?r->width-1-i:i)];
  decoded=(double)raw;
  if(r->bit_mask)decoded=(raw&r->bit_mask)?1.0:0.0;
- else if(r->is_signed && (raw&(1u<<(r->width*8-1))))decoded-=pow(2.0,(double)(r->width*8));
+ else if(r->is_signed && (raw&(1u<<(r->width*8-1)))){
+  static const double two_pow[5]={0.0,256.0,65536.0,16777216.0,4294967296.0};
+  decoded-=two_pow[r->width];
+ }
  decoded=decoded*r->scale+r->add;
  if(!isfinite(decoded) || !N57_READABLE(r->signal))return -1;
  {

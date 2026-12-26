@@ -62,6 +62,18 @@ int main(void){
   assert(total<=2048);
   assert(n57_log_export()==0 && cfw_file_size(CFW_USB,name)==size);
   k=log.index;assert(n57_log_open(&log,512,2048)==0 && log.index==k+1);n57_log_close(&log);}
+ {/* Batching: rows written within FLUSH_MS stay buffered until n57_log_flush() or close. */
+  char name[32];long sz0,sz1,sz2;
+  assert(n57_log_open(&log,100000,1000000)==0);
+  sprintf(name,"session-%08u.csv",log.index);
+  sz0=cfw_file_size(CFW_DATA,name);
+  n57_demo(&m,1000u);assert(n57_log_write(&log,&m,1000u)==0);
+  n57_demo(&m,2000u);assert(n57_log_write(&log,&m,2000u)==0);
+  sz1=cfw_file_size(CFW_DATA,name);assert(sz1==sz0 && log.used>0);
+  assert(n57_log_flush(&log)==0);
+  sz2=cfw_file_size(CFW_DATA,name);assert(sz2>sz1 && log.used==0);
+  n57_log_close(&log);
+ }
  strcpy(fake_folder[CFW_USB],"out/host/missing");assert(n57_log_export()<0);
  strcpy(fake_folder[CFW_DATA],"out/host/missing");assert(n57_log_open(&log,512,2048)<0 && log.failed);
  puts("profile/storage: bounds, signed scales, read-only gate, settings, rotation, export OK");return 0;

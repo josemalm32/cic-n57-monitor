@@ -275,7 +275,8 @@ static void tick(uint32_t elapsed)
  if(reading && running){
   while((n=n57_link_recv(N57_TO_VIEW,packet))>0)n57_client_packet(&bmw.m,&bmw.client,packet,(size_t)n);
   ask(now);
-  if(!shown && (uint32_t)(now-closed_ms)>=KEEP_MS)stop_reading();
+  if(bmw.m.logging)closed_ms=now;
+  if(!shown && !bmw.m.logging && (uint32_t)(now-closed_ms)>=KEEP_MS)stop_reading();
  }
  if(view==GRAPHIC && shown)draw(now,elapsed);
  else if(view==BMW && shown && (uint32_t)(now-paint_ms)>=PAINT_MS){show_page(0);paint_ms=now;}

@@ -113,6 +113,8 @@ int main(void)
   press(12);run(40);assert(seen.page==N57_ENGINE);press(12);run(40);assert(seen.page==N57_SETTINGS);
   press(11);press(11);run(40);assert(seen.page==N57_PAGES);press(11);run(40);assert(seen.page==N57_SETTINGS);
   a->visible(0);a->hmi(CFW_HMI_LIST);
+  /* An active CSV log keeps the collector running past KEEP_MS while hidden. */
+  run(20100);assert(n57_collect_wanted());
   /* Position and speed go to the collector while the log runs. */
   {static const unsigned char where[]={0,9,0,'1',0,'2',0,',',0,'-',0,'3',0,0},fast[]={0,9,0,'8',0,'7',0,0},no[]={0,9,0,'0',0,',',0,'0',0,0};
    char p[N57_WIRE_MAX];
@@ -121,6 +123,8 @@ int main(void)
    a->data(230,where,sizeof where);assert(n57_link_recv(N57_TO_COLLECTOR,p) && !strcmp(p,"N57/1 POS 12 -3"));
    a->data(231,fast,sizeof fast);assert(n57_link_recv(N57_TO_COLLECTOR,p) && !strcmp(p,"N57/1 SPEED 87"));
    a->data(238,fast,sizeof fast);assert(!n57_link_recv(N57_TO_COLLECTOR,p));}
+  /* Once CSV logging ends while hidden, the collector stops after KEEP_MS. */
+  n57_link_send(N57_TO_VIEW,"N57/1 LOGSTATE 0 0");run(20100);assert(!n57_collect_wanted());
   /* The next start of the app takes the copy of the CIC, and the usual screens come back on request. */
   a->stop();end_job();assert(!a->start() && rows==3);
   a->select(2);assert(at("Identifying ECU")>=0);a->select(at(out));assert(!file[0][0] && at("   standard screens")>=0 && at(out)<0);
